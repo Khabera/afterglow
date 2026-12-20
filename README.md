@@ -7,10 +7,34 @@ Afterglow is an Android app for the RayNeo X3 Pro glasses that draws audio-react
 | Name | What it shows |
 |---|---|
 | Spectrum | Mirrored frequency bars with falling peak markers |
-| Warp | A flight through a starfield laid out like a spectrum: each star belongs to a frequency band by its angle (lows at the bottom, highs at the top), so active instruments brighten and speed up their own sector. Kicks surge the speed and send a shockwave shaped by the spectrum, treble hits throw sparks, and a sudden rise in loudness triggers a hyperjump |
+| Warp | A flight through a starfield laid out like a spectrum, with one effect per part of the music (see below) |
 | Fireflies | Drifting points that brighten with their frequency band and scatter on beats |
 
 There are seven color palettes: Neon, Sunset, Ocean, Lime, Ember, Rainbow and Ice.
+
+### How the music is read
+
+Every visual draws from the same analysis of the spectrum:
+- **Loudness** compared with the song's recent loud parts, so quiet passages look quiet. The automatic gain moves at about 0.6 dB a second.
+- **Kick, snare and hi-hat hits**, each found by sudden rises in its own frequency range. A hit that trips both the kick and snare detectors counts as whichever it stands out in more.
+- **Beats** that follow the tempo once one is clear (from the autocorrelation of the last 8 seconds of hits), with a count of where each beat falls in the bar. Until a tempo is found, kicks act as beats.
+- **Melody presence**, from strong harmonic peaks between 250 Hz and 3.5 kHz (a voice or a lead instrument), and its rough pitch.
+- **Section changes** when the overall sound shifts. A change counts as a drop when the loudness jumps up with it.
+
+### Warp
+
+| Part of the music | Effect |
+|---|---|
+| Loudness | Speed, how many stars show, brightness and streak length |
+| Beat | A shockwave ring shaped by the spectrum, doubled on the strongest beat of the bar, and a brightness pulse |
+| Kick | A speed surge |
+| Snare | The nearest stars flare white and the view rolls |
+| Hi-hat | Sparks thrown from the core |
+| Melody | Two ribbons orbiting the core, brighter with the melody and higher for a higher pitch |
+| Section change | The colors move on and the roll reverses |
+| Drop | A hyperjump with a flash |
+
+Each star belongs to a frequency band by its angle (lows at the bottom, highs at the top), so an active instrument also brightens its own sector.
 
 ## Controls
 
@@ -121,5 +145,6 @@ What has been checked:
 What has not been checked:
 - On the glasses: the touchpad's swipe direction and the launcher listing. If a swipe goes the wrong way, swap `"next"` and `"prev"` in `MainActivity.swipe`.
 - The glasses mask the edges of the display: about 64 px on each side of each eye and 48 px at the bottom are not shown, although the app draws there.
-- Warp runs at about 58 frames per second on the glasses with 340 stars. Round line ends cost about 10 frames per second there, so Warp uses square ones.
+- The analysis, checked offline against two recordings of music from the glasses' microphone (30 and 60 seconds): the beat locks to the song's tempo (91 BPM, 91 beats a minute), the loudness drops from about 1 to 0.3 through a quiet breakdown, and section changes fall on the breakdown and on the drop after it. With the demo signal it finds the demo's 118 BPM.
+- Warp runs at about 59 frames per second on the glasses with 340 stars. Round line ends cost about 10 frames per second there, so Warp uses square ones.
 - Media playback with a music app running on the glasses themselves. Its sound also has to go through the mixer: the WebView's own Web Audio output on the X3 Pro uses a low-latency direct path (`AudioMmapOut`) that the Visualizer doesn't see.
