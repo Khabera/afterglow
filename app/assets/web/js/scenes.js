@@ -42,200 +42,151 @@
     },
   };
 
-  const Halo = {
-    name: 'Halo',
-    fade: 0.3,
-    init() { this.rot = 0; },
-    draw(g, S) {
-      const { w, h, u, A, P, dt, t } = S;
-      const cx = w / 2, cy = h / 2, R = Math.min(w, h);
-      this.rot += dt * (0.05 + A.level * 0.35);
-      const r0 = R * (0.16 + A.bass * 0.035 + A.beat * 0.02), len = R * 0.2;
-      const spokes = 120;
-      g.globalCompositeOperation = 'lighter';
-      g.lineCap = 'round';
-      g.lineWidth = 2.2 * u;
-      const tips = [];
-      for (let i = 0; i < spokes; i++) {
-        const q = i / spokes, m = q < 0.5 ? q * 2 : (1 - q) * 2; // mirrored: lows at top, highs at bottom
-        const v = A.sample(A.bands, m * 0.92);
-        const a = this.rot + q * TAU - Math.PI / 2;
-        const ca = Math.cos(a), sa = Math.sin(a), r1 = r0 + 3 * u + v * len;
-        g.strokeStyle = P.css(m, 0.85);
-        g.beginPath();
-        g.moveTo(cx + ca * r0, cy + sa * r0);
-        g.lineTo(cx + ca * r1, cy + sa * r1);
-        g.stroke();
-        tips.push(cx + ca * (r1 + 7 * u), cy + sa * (r1 + 7 * u));
-      }
-      g.strokeStyle = P.css(P.cyc(t * 0.05), 0.35);
-      g.lineWidth = 1.3 * u;
-      g.beginPath();
-      for (let i = 0; i < tips.length; i += 2) i ? g.lineTo(tips[i], tips[i + 1]) : g.moveTo(tips[i], tips[i + 1]);
-      g.closePath();
-      g.stroke();
-      g.strokeStyle = P.css(0.15, 0.35 + 0.6 * A.beat, 0.3);
-      g.lineWidth = (1.2 + A.beat * 3) * u;
-      g.beginPath(); g.arc(cx, cy, r0 - 7 * u, 0, TAU); g.stroke();
-      g.fillStyle = P.css(0.1, 0.02 + 0.05 * A.beat);
-      dot(g, cx, cy, r0 * (0.3 + 0.25 * A.bass));
-    },
-  };
-
-  const Scope = {
-    name: 'Scope',
-    fade: 0.24,
-    draw(g, S) {
-      const { w, h, u, A, P, t } = S;
-      const wv = A.wave;
-      let start = 0;
-      for (let i = 1; i < 256; i++) if (wv[i - 1] < 0 && wv[i] >= 0) { start = i; break; }
-      const N = 256, x0 = w * 0.08, span = w * 0.84, cy = h / 2, amp = h * 0.27;
-      const pts = new Float32Array((N + 1) * 2);
-      for (let i = 0; i <= N; i++) {
-        const env = Math.pow(Math.sin((Math.PI * i) / N), 0.6);
-        pts[i * 2] = x0 + (span * i) / N;
-        pts[i * 2 + 1] = cy + wv[start + i] * amp * env;
-      }
-      const c = P.cyc(t * 0.04 + A.centroid * 0.5);
-      const path = () => {
-        g.beginPath();
-        g.moveTo(pts[0], pts[1]);
-        for (let i = 1; i <= N; i++) g.lineTo(pts[i * 2], pts[i * 2 + 1]);
-      };
-      g.globalCompositeOperation = 'lighter';
-      g.lineJoin = 'round';
-      g.lineCap = 'round';
-      path();
-      g.strokeStyle = P.css(c, 0.1 + 0.1 * A.level); g.lineWidth = 9 * u; g.stroke();
-      g.strokeStyle = P.css(c, 0.35); g.lineWidth = 3.5 * u; g.stroke();
-      g.strokeStyle = P.css(c, 0.95, 0.45); g.lineWidth = 1.3 * u; g.stroke();
-      // a faint mirrored echo that follows the bass
-      g.save();
-      g.translate(0, cy * 2);
-      g.scale(1, -1);
-      path();
-      g.restore();
-      g.strokeStyle = P.css(P.cyc(c + 0.35), 0.12 + 0.35 * A.bass);
-      g.lineWidth = 1.2 * u;
-      g.stroke();
-    },
-  };
-
+  // Warp: flying through a starfield that is laid out like a spectrum. Each star belongs
+  // to a frequency band by its angle (lows at the bottom, highs at the top, mirrored left
+  // and right), so a voice or an instrument lights and speeds up its own sector.
+  // Kicks surge the speed, kick the roll and send a spectrum-shaped shockwave; treble hits
+  // throw sparks; a sudden rise in loudness (a drop) triggers a hyperjump.
   const Warp = {
     name: 'Warp',
-    fade: 1,
+    fade: 0.38,
+    SECTORS: 14,
     init() {
       this.stars = [];
-      for (let i = 0; i < 260; i++) this.stars.push(this.spawn({}, true));
+      for (let i = 0; i < 340; i++) this.stars.push(this.spawn({}, true));
+      this.speed = 0.15; this.surge = 0; this.jump = 0; this.jumpWait = 0;
+      this.roll = 0; this.rollV = 0; this.time = 0;
+      this.avg = 0; this.prevTre = 0; this.seen = -1;
+      this.rings = []; this.sparks = [];
+      this.buckets = [];
+      for (let i = 0; i < this.SECTORS * 3; i++) this.buckets.push([]);
     },
     spawn(s, anyDepth) {
-      do { s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; } while (s.x * s.x + s.y * s.y < 0.01);
-      s.z = anyDepth ? 0.05 + Math.random() * 0.95 : 1;
-      s.pz = s.z;
-      s.c = Math.random();
+      const a = Math.random() * TAU, r = 0.06 + Math.sqrt(Math.random()) * 1.15;
+      s.x = Math.cos(a) * r; s.y = Math.sin(a) * r;
+      // 0 at the bottom of the view, 1 at the top, the same on both sides
+      s.q = Math.acos(clamp(s.y / r, -1, 1)) / Math.PI;
+      s.b = 0.02 + s.q * 0.86;
+      s.k = Math.min(this.SECTORS - 1, Math.floor(s.q * this.SECTORS));
+      s.z = anyDepth ? 0.05 + Math.random() * 1.1 : 1.15;
       return s;
     },
     draw(g, S) {
       const { w, h, u, A, P, dt } = S;
-      const cx = w / 2, cy = h / 2, f = Math.min(w, h) * 0.5;
-      const speed = 0.1 + A.level * 0.6 + A.bass * 0.3 + A.beat * 0.9;
-      g.globalCompositeOperation = 'lighter';
-      g.lineCap = 'round';
-      for (const s of this.stars) {
-        s.pz = s.z;
-        s.z -= speed * dt;
-        if (s.z <= 0.03) { this.spawn(s, false); continue; }
-        const x1 = cx + (s.x / s.z) * f, y1 = cy + (s.y / s.z) * f;
-        if (x1 < -30 || x1 > w + 30 || y1 < -30 || y1 > h + 30) { this.spawn(s, false); continue; }
-        const x0 = cx + (s.x / s.pz) * f, y0 = cy + (s.y / s.pz) * f;
-        const near = 1 - s.z;
-        const b = clamp(near * (0.45 + A.sample(A.bands, s.c)), 0, 1);
-        g.strokeStyle = P.css(s.c, b, 0.2);
-        g.lineWidth = (0.6 + near * 2.4) * u;
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x1 + 0.01, y1);
-        g.stroke();
-      }
-      g.strokeStyle = P.css(0.5, 0.08 + 0.35 * A.beat);
-      g.lineWidth = 1.5 * u;
-      g.beginPath(); g.arc(cx, cy, f * (0.08 + 0.05 * A.beat), 0, TAU); g.stroke();
-    },
-  };
+      this.time += dt;
+      const t = this.time, f = Math.min(w, h) * 0.55;
+      // the vanishing point drifts slowly
+      const cx = w / 2 + Math.sin(t * 0.13) * w * 0.05 + Math.sin(t * 0.31) * w * 0.015;
+      const cy = h / 2 + Math.sin(t * 0.17 + 1) * h * 0.06;
 
-  const Ripples = {
-    name: 'Ripples',
-    fade: 1,
-    init() { this.rings = []; this.seen = -1; this.idle = 0; },
-    draw(g, S) {
-      const { w, h, u, A, P, dt, t } = S;
-      const cx = w / 2, cy = h / 2, R = Math.hypot(w, h) * 0.5;
+      // ---- music -> motion ----
       if (this.seen < 0) this.seen = A.beatCount;
-      if (A.beatCount !== this.seen) {
-        this.seen = A.beatCount;
-        this.idle = 0;
-        this.rings.push({ r: R * 0.05, c: clamp(A.centroid + (Math.random() - 0.5) * 0.3, 0, 1), lw: 1.5 + A.bass * 4, a: 1 });
-      } else {
-        this.idle += dt;
-        if (this.idle > 0.8 && A.level > 0.08) {
-          this.idle = 0;
-          this.rings.push({ r: R * 0.05, c: Math.random(), lw: 1, a: 0.5 });
+      const kick = A.beatCount !== this.seen;
+      this.seen = A.beatCount;
+      if (kick) {
+        this.surge = Math.min(2, this.surge + 0.5 + A.bass * 0.8);
+        this.rollV += (Math.random() < 0.5 ? -1 : 1) * (0.25 + A.bass * 0.6);
+        if (this.rings.length < 6) this.rings.push({ z: 1.1, c: clamp(A.centroid * 1.4, 0, 1), wgt: 0.6 + A.bass });
+      }
+      // a drop: loudness well above its recent average
+      this.avg += (A.level - this.avg) * (1 - Math.exp(-dt / 5));
+      this.jumpWait -= dt;
+      if (this.jumpWait <= 0 && A.level > this.avg * 1.45 + 0.06 && A.level > 0.25) {
+        this.jump = 1; this.jumpWait = 6;
+      }
+      // treble hits throw sparks from the core
+      const dTre = A.treble - this.prevTre;
+      this.prevTre += (A.treble - this.prevTre) * (1 - Math.exp(-dt / 0.12));
+      if (dTre > 0.07 && this.sparks.length < 90) {
+        const n = 4 + Math.round(dTre * 30);
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * TAU, v = (0.5 + Math.random()) * f * (1.2 + A.treble);
+          this.sparks.push({ x: 0, y: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.35 + Math.random() * 0.3, c: 0.75 + Math.random() * 0.25 });
         }
       }
-      g.globalCompositeOperation = 'lighter';
-      for (const ring of this.rings) {
-        ring.r += dt * R * 0.3 * (0.6 + A.level);
-        ring.a -= dt * 0.4;
-        const a = ring.a * (1 - ring.r / R);
-        if (a <= 0) continue;
-        g.beginPath(); g.arc(cx, cy, ring.r, 0, TAU);
-        g.strokeStyle = P.css(ring.c, a * 0.18); g.lineWidth = ring.lw * 5 * u; g.stroke();
-        g.strokeStyle = P.css(ring.c, a * 0.9, 0.2); g.lineWidth = ring.lw * u; g.stroke();
-      }
-      this.rings = this.rings.filter((r) => r.a > 0 && r.r < R);
-      // a slowly turning ring that wobbles with the spectrum
-      const base = Math.min(w, h) * (0.12 + 0.05 * A.energy), pts = 90;
-      g.beginPath();
-      for (let i = 0; i <= pts; i++) {
-        const q = i / pts, m = q < 0.5 ? q * 2 : (1 - q) * 2;
-        const a = q * TAU + t * 0.2;
-        const r = base + A.sample(A.bands, m) * base * 0.5;
-        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-        i ? g.lineTo(x, y) : g.moveTo(x, y);
-      }
-      g.strokeStyle = P.css(A.centroid, 0.55);
-      g.lineWidth = 1.4 * u;
-      g.stroke();
-      g.fillStyle = P.css(A.centroid, 0.5 + 0.4 * A.beat, 0.4);
-      dot(g, cx, cy, (3 + A.bass * 6 + A.beat * 5) * u);
-    },
-  };
+      this.surge *= Math.exp(-dt / 0.4);
+      this.jump *= Math.exp(-dt / 1.1);
+      const target = 0.08 + A.level * 0.75 + A.energy * 0.3 + this.surge * 0.9 + this.jump * 2.6;
+      this.speed += (target - this.speed) * (1 - Math.exp(-dt / (target > this.speed ? 0.08 : 0.5)));
+      this.rollV *= Math.exp(-dt / 0.7);
+      this.roll += dt * (0.04 + A.treble * 0.3 + this.rollV);
+      const cr = Math.cos(this.roll), sr = Math.sin(this.roll);
 
-  const Aurora = {
-    name: 'Aurora',
-    fade: 0.16,
-    draw(g, S) {
-      const { w, h, u, A, P, t } = S;
-      const layers = 5, steps = 48, x0 = w * 0.05, span = w * 0.9;
+      // ---- stars, grouped by sector and depth so each group is one stroke ----
+      const B = this.buckets;
+      for (const b of B) b.length = 0;
+      const tail = 0.05 + 0.06 * this.surge + 0.22 * this.jump;
+      for (const s of this.stars) {
+        const e = A.bands[Math.min(A.n - 1, Math.floor(s.b * A.n))];
+        const v = this.speed * (0.55 + 1.1 * e);
+        s.z -= v * dt;
+        if (s.z <= 0.04) { this.spawn(s, false); continue; }
+        const xr = s.x * cr - s.y * sr, yr = s.x * sr + s.y * cr;
+        const x1 = cx + (xr / s.z) * f, y1 = cy + (yr / s.z) * f;
+        if (x1 < -40 || x1 > w + 40 || y1 < -40 || y1 > h + 40) { this.spawn(s, false); continue; }
+        const zt = s.z + v * tail * (0.6 + e);
+        const x0 = cx + (xr / zt) * f, y0 = cy + (yr / zt) * f;
+        const near = clamp(1.1 - s.z, 0, 1);
+        const layer = near < 0.45 ? 0 : near < 0.78 ? 1 : 2;
+        B[layer * this.SECTORS + s.k].push(x0, y0, x1, y1);
+      }
       g.globalCompositeOperation = 'lighter';
-      g.lineJoin = 'round';
-      for (let k = 0; k < layers; k++) {
-        const q = k / (layers - 1);
-        const e = A.sample(A.bands, 0.04 + q * 0.75);
-        const baseY = h * (0.32 + q * 0.36), amp = h * (0.03 + e * 0.11), sp = 0.25 + q * 0.2;
+      g.lineCap = 'butt'; // round caps cost about 10 fps on the glasses
+      const hot = this.jump * 0.7;
+      for (let layer = 0; layer < 3; layer++) {
+        const la = [0.35, 0.65, 1][layer], lw = [0.7, 1.4, 2.4][layer] * u;
+        for (let k = 0; k < this.SECTORS; k++) {
+          const seg = B[layer * this.SECTORS + k];
+          if (!seg.length) continue;
+          const q = (k + 0.5) / this.SECTORS, e = A.sample(A.bands, 0.02 + q * 0.86);
+          g.strokeStyle = P.css(q, clamp(la * (0.25 + 0.95 * e + hot), 0, 1), clamp(e * 0.35 + hot, 0, 1));
+          g.lineWidth = lw * (0.75 + 0.7 * e + hot);
+          g.beginPath();
+          for (let i = 0; i < seg.length; i += 4) { g.moveTo(seg[i], seg[i + 1]); g.lineTo(seg[i + 2] + 0.01, seg[i + 3]); }
+          g.stroke();
+        }
+      }
+
+      // ---- shockwaves: rings flying toward the viewer, shaped by the spectrum ----
+      const pts = 64;
+      for (const r of this.rings) {
+        r.z -= dt * (0.6 + this.speed * 1.4);
+        if (r.z <= 0.06) continue;
+        const rad = (0.22 / r.z) * f * 0.35, al = smooth(0.06, 0.35, r.z) * smooth(1.1, 0.85, r.z);
         g.beginPath();
-        for (let i = 0; i <= steps; i++) {
-          const xx = i / steps, x = x0 + span * xx;
-          const y = baseY + amp * (
-            Math.sin(xx * TAU * 1.1 + t * sp + k * 1.7) +
-            0.5 * Math.sin(xx * TAU * 2.3 - t * sp * 1.6 + k) +
-            0.25 * Math.sin(xx * TAU * 4.7 + t * sp * 2.4)) * Math.sin(Math.PI * xx);
+        for (let i = 0; i <= pts; i++) {
+          const a = (i / pts) * TAU, q = Math.acos(Math.cos(a)) / Math.PI;
+          const rr = rad * (1 + 0.45 * A.sample(A.bands, 0.02 + q * 0.86));
+          const lx = Math.sin(a) * rr, ly = Math.cos(a) * rr;
+          const x = cx + lx * cr - ly * sr, y = cy + lx * sr + ly * cr;
           i ? g.lineTo(x, y) : g.moveTo(x, y);
         }
-        g.strokeStyle = P.css(q, 0.05 + 0.09 * e); g.lineWidth = (16 + e * 26) * u; g.stroke();
-        g.strokeStyle = P.css(q, 0.3 + 0.55 * e, 0.15); g.lineWidth = (1.2 + e * 2) * u; g.stroke();
+        g.strokeStyle = P.css(r.c, al * 0.18); g.lineWidth = (6 + 10 * r.wgt) * u * (1.2 - r.z); g.stroke();
+        g.strokeStyle = P.css(r.c, al * 0.9, 0.25); g.lineWidth = (1 + 1.5 * r.wgt) * u; g.stroke();
       }
+      this.rings = this.rings.filter((r) => r.z > 0.06);
+
+      // ---- sparks ----
+      for (const p of this.sparks) {
+        p.life -= dt;
+        const px = p.x, py = p.y;
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        p.vx *= 1 + dt * 1.5; p.vy *= 1 + dt * 1.5; // speed up as they come closer
+        const a = clamp(p.life * 2.5, 0, 1);
+        g.strokeStyle = P.css(p.c, a, 0.5);
+        g.lineWidth = 1.3 * u;
+        g.beginPath(); g.moveTo(cx + px, cy + py); g.lineTo(cx + p.x, cy + p.y); g.stroke();
+      }
+      this.sparks = this.sparks.filter((p) => p.life > 0);
+
+      // ---- the core ----
+      const core = f * (0.035 + 0.06 * A.bass + 0.03 * this.surge + 0.12 * this.jump);
+      const grad = g.createRadialGradient(cx, cy, 0, cx, cy, core * 3);
+      grad.addColorStop(0, P.css(0.15, clamp(0.35 + 0.4 * A.bass + this.jump, 0, 1), 0.6));
+      grad.addColorStop(0.3, P.css(0.3, 0.12 + 0.15 * A.bass));
+      grad.addColorStop(1, P.css(0.5, 0));
+      g.fillStyle = grad;
+      dot(g, cx, cy, core * 3);
     },
   };
 
@@ -278,47 +229,5 @@
     },
   };
 
-  const Tunnel = {
-    name: 'Tunnel',
-    fade: 0.45,
-    init() { this.z = 0; this.rot = 0; },
-    draw(g, S) {
-      const { w, h, u, A, P, dt } = S;
-      const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.75;
-      this.z += dt * (0.22 + A.level * 0.8 + A.beat * 0.7);
-      this.rot += dt * (0.1 + A.bass * 0.5);
-      const rings = 10, sides = 6, frac = this.z % 1;
-      g.globalCompositeOperation = 'lighter';
-      g.lineJoin = 'round';
-      let prev = null;
-      for (let k = rings - 1; k >= 0; k--) {
-        const d = (k + 1 - frac) / rings; // 1 = far, 0 = at the viewer
-        const r = R * (0.07 / (d + 0.07));
-        const id = (Math.floor(this.z) + rings - k) % rings; // stays with the ring as it moves
-        const v = A.sample(A.bands, (id / rings) * 0.9);
-        const alpha = smooth(1, 0.82, d) * smooth(0.02, 0.18, d);
-        const a0 = this.rot + d * 1.6, pts = [];
-        for (let s = 0; s < sides; s++) {
-          const a = a0 + (s / sides) * TAU, rr = r * (1 + v * 0.22);
-          pts.push(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
-        }
-        g.beginPath();
-        for (let s = 0; s < sides; s++) s ? g.lineTo(pts[s * 2], pts[s * 2 + 1]) : g.moveTo(pts[0], pts[1]);
-        g.closePath();
-        g.strokeStyle = P.css(id / rings, alpha * (0.45 + 0.55 * v), 0.15 * v);
-        g.lineWidth = (0.8 + (1 - d) * 2.5) * u;
-        g.stroke();
-        if (prev) {
-          g.beginPath();
-          for (let s = 0; s < sides; s++) { g.moveTo(prev[s * 2], prev[s * 2 + 1]); g.lineTo(pts[s * 2], pts[s * 2 + 1]); }
-          g.strokeStyle = P.css(id / rings, alpha * 0.25);
-          g.lineWidth = 0.8 * u;
-          g.stroke();
-        }
-        prev = pts;
-      }
-    },
-  };
-
-  AV.SCENES = [Spectrum, Halo, Scope, Warp, Ripples, Aurora, Fireflies, Tunnel];
+  AV.SCENES = [Spectrum, Warp, Fireflies];
 })();

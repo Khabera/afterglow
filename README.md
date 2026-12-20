@@ -7,13 +7,8 @@ Afterglow is an Android app for the RayNeo X3 Pro glasses that draws audio-react
 | Name | What it shows |
 |---|---|
 | Spectrum | Mirrored frequency bars with falling peak markers |
-| Halo | A rotating ring of spectrum spokes around a ring that pulses on beats |
-| Scope | The waveform as a glowing line, with a faint mirrored echo that follows the bass |
-| Warp | Stars streaming toward you; speed follows loudness and jumps on beats |
-| Ripples | Rings that spread out from the center on each beat, around a ring shaped by the spectrum |
-| Aurora | Five slow ribbons, each moved by its own part of the spectrum |
+| Warp | A flight through a starfield laid out like a spectrum: each star belongs to a frequency band by its angle (lows at the bottom, highs at the top), so active instruments brighten and speed up their own sector. Kicks surge the speed and send a shockwave shaped by the spectrum, treble hits throw sparks, and a sudden rise in loudness triggers a hyperjump |
 | Fireflies | Drifting points that brighten with their frequency band and scatter on beats |
-| Tunnel | Hexagon rings flying toward you, each one sized by a frequency band |
 
 There are seven color palettes: Neon, Sunset, Ocean, Lime, Ember, Rainbow and Ice.
 
@@ -36,7 +31,7 @@ If the touchpad sends key events instead of touches, the app also accepts D-pad 
 
 | Setting | Options |
 |---|---|
-| Visual | Any of the eight visuals |
+| Visual | Spectrum, Warp or Fireflies |
 | Colors | Any of the seven palettes |
 | Audio | Media playback (music playing on the glasses) or Microphone (music in the room) |
 | Sensitivity | Low, Normal, High. Raise it for quiet music |
@@ -106,7 +101,7 @@ app/
     index.html
     js/audio.js         audio sources, analyzer (bands, beats, waveform)
     js/palettes.js      color palettes
-    js/scenes.js        the eight visuals
+    js/scenes.js        the visuals
     js/app.js           main loop, per-eye drawing, settings, input
   res/                  app name and icon
 build.sh                builds and signs the APK
@@ -117,7 +112,7 @@ To add a visual, add an object with `name`, `fade` and `draw(g, S)` to `AV.SCENE
 ## Status
 
 What has been checked:
-- In a desktop browser with the demo signal: all eight visuals, the palettes, the settings menu, and the side-by-side and single-image layouts.
+- In a desktop browser with the demo signal: the visuals, the palettes, the settings menu, and the side-by-side and single-image layouts.
 - Beat detection, offline with synthetic signals at 30 and 60 fps. It catches nearly every kick, including when each capture is rescaled to full scale the way Android's Visualizer does. It reports no beats in silence or on a steady pad, and a few false ones in random noise.
 - In an Android 16 emulator set to 1280×480: the app starts and draws both eyes. With Chrome playing music in the background, Media playback captures it and the visuals react. Switching to Microphone opens the microphone. Swipes, taps, long press, D-pad keys and Back work as listed under Controls.
 
@@ -125,4 +120,6 @@ What has been checked:
 
 What has not been checked:
 - On the glasses: the touchpad's swipe direction and the launcher listing. If a swipe goes the wrong way, swap `"next"` and `"prev"` in `MainActivity.swipe`.
+- The glasses mask the edges of the display: about 64 px on each side of each eye and 48 px at the bottom are not shown, although the app draws there.
+- Warp runs at about 58 frames per second on the glasses with 340 stars. Round line ends cost about 10 frames per second there, so Warp uses square ones.
 - Media playback with a music app running on the glasses themselves. Its sound also has to go through the mixer: the WebView's own Web Audio output on the X3 Pro uses a low-latency direct path (`AudioMmapOut`) that the Visualizer doesn't see.
