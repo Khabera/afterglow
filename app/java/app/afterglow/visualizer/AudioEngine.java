@@ -10,12 +10,14 @@ import android.os.SystemClock;
 import android.util.Base64;
 
 /**
- * Reads audio from one of two sources and turns each request into a 1024-byte frame:
+ * Reads audio from one of three sources and turns each request into a 1024-byte frame:
  * 512 spectrum bytes (dB mapped to 0..255) followed by 512 waveform bytes (128 = silence).
  *
  * "playback": android.media.audiofx.Visualizer on the output mix (session 0), which sees
  *             whatever music app is playing on the glasses.
  * "mic":      AudioRecord from the microphone, with an FFT computed here.
+ * "music":    the app's own player (MusicPlayer), analyzed from the decoded samples at
+ *             the playback position, so the spectrum is exact and in sync.
  */
 final class AudioEngine {
     private static final int N = 1024;
@@ -36,6 +38,8 @@ final class AudioEngine {
     private volatile long micCount;
 
     private final AudioManager audioManager;
+    private final MusicPlayer music;
+    private boolean musicOn;
     private Visualizer visualizer;
     private byte[] vFft;
     private byte[] vWave;
@@ -55,6 +59,7 @@ final class AudioEngine {
 
     AudioEngine(Context context) {
         audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        music = new MusicPlayer(context);
         for (int i = 0; i < N; i++) {
             hann[i] = (float) (0.5 * (1 - Math.cos(2 * Math.PI * i / (N - 1))));
         }
@@ -72,6 +77,8 @@ final class AudioEngine {
             }
             micSource = mode;
             startMic();
+        } else if ("music".equals(src)) {
+            startMusic();
         } else {
             startPlayback();
         }
@@ -91,6 +98,7 @@ final class AudioEngine {
                 if (gen != generation) return;
                 if (visualizer != null) readPlayback();
                 else if (record != null) readMic();
+                else if (musicOn) readMusic();
                 latest = Base64.encodeToString(out, Base64.NO_WRAP);
             }
             try {
@@ -107,6 +115,10 @@ final class AudioEngine {
             try { visualizer.setEnabled(false); } catch (Throwable ignored) { }
             visualizer.release();
             visualizer = null;
+        }
+        if (musicOn) {
+            music.stop();
+            musicOn = false;
         }
         micRunning = false;
         if (record != null) {
@@ -141,8 +153,80 @@ final class AudioEngine {
         double rms = micCount > 0 ? Math.sqrt(micSum / micCount) : 0;
         micSum = 0;
         micCount = 0;
-        return "{\"source\":\"" + source + "\",\"state\":\"" + state + "\",\"message\":\"" + message
-                + "\",\"micMode\":" + micSource + ",\"micDb\":" + Math.round(db((float) rms)) + "}";
+        String m = "", st = state, msg = message;
+        if ("music".equals(source)) {
+            int i = music.index();
+            m = ",\"track\":\"" + esc(music.title(i)) + "\",\"trackIndex\":" + i
+                    + ",\"trackCount\":" + music.count() + ",\"paused\":" + music.paused()
+                    + ",\"positionMs\":" + music.positionMs() + ",\"durationMs\":" + music.durationMs();
+            String err = music.error();
+            if (!err.isEmpty() && "ok".equals(st)) { st = "error"; msg = err; }
+        }
+        return "{\"source\":\"" + source + "\",\"state\":\"" + st + "\",\"message\":\"" + esc(msg)
+                + "\",\"micMode\":" + micSource + ",\"micDb\":" + Math.round(db((float) rms)) + m + "}";
+    }
+
+    synchronized void musicSkip(int d) { music.skip(d); }
+
+    synchronized void musicTogglePause() { music.togglePause(); }
+
+    private static String esc(String s) {
+        StringBuilder b = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c < 0x20) b.append(' ');
+            else b.append(c);
+        }
+        return b.toString();
+    }
+
+    // ---- built-in music ----
+
+    private void startMusic() {
+        source = "music";
+        if (music.count() == 0) {
+            state = "error";
+            message = "No music is packed into the app. Add files to the music folder and build again.";
+            return;
+        }
+        music.play();
+        musicOn = true;
+        state = "ok";
+        message = "";
+    }
+
+    private void readMusic() {
+        if (!music.latest(snap)) {
+            clearOut();
+            return;
+        }
+        for (int i = 0; i < N; i++) {
+            re[i] = snap[i] * hann[i];
+            im[i] = 0f;
+        }
+        fft(re, im);
+        // The page expects bins spaced for 44.1 kHz; a track at another rate is resampled
+        // onto that spacing.
+        float step = (float) RATE / music.sampleRate();
+        for (int i = 0; i < BINS; i++) {
+            float k = i * step;
+            int k0 = (int) k;
+            float mag;
+            if (k0 >= BINS - 1) {
+                mag = 0f;
+            } else {
+                float t = k - k0;
+                float m0 = (float) Math.sqrt(re[k0] * re[k0] + im[k0] * im[k0]);
+                float m1 = (float) Math.sqrt(re[k0 + 1] * re[k0 + 1] + im[k0 + 1] * im[k0 + 1]);
+                mag = (m0 + (m1 - m0) * t) * 4f / N;
+            }
+            out[i] = toByte(db(mag), -90f, -10f);
+        }
+        for (int i = 0; i < BINS; i++) {
+            int v = 128 + Math.round(snap[N - BINS + i] * 127f * 1.5f);
+            out[BINS + i] = (byte) Math.max(0, Math.min(255, v));
+        }
     }
 
     // ---- media playback ----

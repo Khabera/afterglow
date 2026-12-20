@@ -57,7 +57,9 @@ If the touchpad sends key events instead of touches, the app also accepts D-pad 
 |---|---|
 | Visual | Spectrum, Warp or Fireflies |
 | Colors | Any of the seven palettes |
-| Audio | Media playback (music playing on the glasses) or Microphone (music in the room) |
+| Audio | Built-in music (the app's own player), Media playback (music playing on the glasses) or Microphone (music in the room) |
+| Track | With built-in music: which track is playing. Tap for the next one |
+| Music | With built-in music: Playing or Paused. Tap to switch |
 | Sensitivity | Low, Normal, High. Raise it for quiet music |
 | Brightness | 40% to 100% |
 | Change visual | Off, or move to the next visual every 1, 3 or 5 minutes |
@@ -65,6 +67,8 @@ If the touchpad sends key events instead of touches, the app also accepts D-pad 
 | Depth | Moves the two eye images apart so the visuals sit farther away. Off, Low, Medium, High |
 
 ## Audio sources
+
+**Built-in music** plays audio files packed into the app and analyzes the decoded samples at the playback position, so the visuals get the exact spectrum, full bass and the music's real loudness, independent of the volume setting. It is the default source. The app comes with six Chopin nocturnes from Musopen, which are public domain or CC0 (see `music/bundled/CREDITS.md`). To add your own music, put the files in `music/` and build again (see `music/README.md`). Tracks play in order and move on by themselves; the title shows at the bottom of the view when a track starts. While a phone streams music to the glasses over Bluetooth, the RayNeo system suspends the app's own playback, so pause the phone first.
 
 **Media playback** uses Android's `Visualizer` on the output mix, so it picks up any music app playing on the glasses. Visuals react to the audio after volume, so very low volume gives weak visuals. Raise Sensitivity if that happens. Some Android builds don't allow apps to read the output mix; the app then shows a message, and you can switch Audio to Microphone.
 
@@ -84,6 +88,8 @@ Requirements:
 ```bash
 bash build.sh
 ```
+
+Audio files in `music/` and `music/bundled/` are packed into the APK as `assets/music/`, uncompressed so the player can read them in place. The six bundled tracks add about 30 MB.
 
 The output is `build/afterglow.apk`. The first build creates a signing key in `keystore/afterglow-debug.jks`. Keep that file: Android only installs updates that are signed with the same key.
 
@@ -120,7 +126,8 @@ app/
   AndroidManifest.xml
   java/app/afterglow/visualizer/
     MainActivity.java   full-screen WebView, touchpad and key input, permission
-    AudioEngine.java    media playback (Visualizer) and microphone (AudioRecord + FFT)
+    AudioEngine.java    the three audio sources, each turned into spectrum and waveform frames
+    MusicPlayer.java    built-in music: decodes, plays, and keeps the samples for analysis
   assets/web/
     index.html
     js/audio.js         audio sources, analyzer (bands, beats, waveform)
@@ -128,6 +135,8 @@ app/
     js/scenes.js        the visuals
     js/app.js           main loop, per-eye drawing, settings, input
   res/                  app name and icon
+music/                  your own audio files (ignored by git)
+  bundled/              the bundled Chopin nocturnes and their credits
 build.sh                builds and signs the APK
 ```
 
@@ -142,9 +151,11 @@ What has been checked:
 
 - On a RayNeo X3 Pro (Android 12, 1280×480), installed over USB: the app starts, draws both eyes at 60 frames per second, and Media playback starts without errors. With a phone streaming music to the glasses over Bluetooth, Media playback stays silent: the stream doesn't pass through Android's mixer, where the Visualizer sits. Microphone mode picks the music up faintly (around −60 dBFS) and found beats in it. Of the microphone modes the app can open, the default `MIC` and `CAMCORDER` passed the most music. `UNPROCESSED` and `VOICE_RECOGNITION` passed less.
 
-What has not been checked:
-- On the glasses: the touchpad's swipe direction and the launcher listing. If a swipe goes the wrong way, swap `"next"` and `"prev"` in `MainActivity.swipe`.
 - The glasses mask the edges of the display: about 64 px on each side of each eye and 48 px at the bottom are not shown, although the app draws there.
 - The analysis, checked offline against two recordings of music from the glasses' microphone (30 and 60 seconds): the beat locks to the song's tempo (91 BPM, 91 beats a minute), the loudness drops from about 1 to 0.3 through a quiet breakdown, and section changes fall on the breakdown and on the drop after it. With the demo signal it finds the demo's 118 BPM.
 - Warp runs at about 59 frames per second on the glasses with 340 stars. Round line ends cost about 10 frames per second there, so Warp uses square ones.
+- Built-in music on the glasses: tracks play, skip and pause, titles are read from the tags, Warp runs at about 60 frames per second, and Spectrum shows the left hand and the melody as separate peaks. A piano has little above about 4 kHz, so the top of the spectrum stays low with the nocturnes.
+
+What has not been checked:
+- On the glasses: the touchpad's swipe direction and the launcher listing. If a swipe goes the wrong way, swap `"next"` and `"prev"` in `MainActivity.swipe`.
 - Media playback with a music app running on the glasses themselves. Its sound also has to go through the mixer: the WebView's own Web Audio output on the X3 Pro uses a low-latency direct path (`AudioMmapOut`) that the Visualizer doesn't see.

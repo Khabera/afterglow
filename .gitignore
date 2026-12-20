@@ -1,2 +1,5 @@
 build/
 keystore/
+/music/*
+!/music/README.md
+!/music/bundled/

@@ -66,6 +66,23 @@ echo "[5/6] Packaging"
 cp "$OUT/base.apk" "$OUT/unaligned.apk"
 ( cd "$OUT/dex" && "$BT/aapt" add ../unaligned.apk classes.dex > /dev/null )
 ( cd app && find assets -type f | sort | xargs "$BT/aapt" add "../$OUT/unaligned.apk" > /dev/null )
+# Music: your own files in music/ come first, then the bundled ones in music/bundled/.
+# They are stored uncompressed under assets/music/ with plain file names (aapt can
+# mishandle spaces and non-ASCII characters); the app shows each track's title tag.
+mkdir -p "$OUT/assets/music"
+n=0
+while IFS= read -r -d '' f; do
+  n=$((n + 1))
+  base="$(basename "$f")"
+  ext="${base##*.}"; ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
+  safe="$(printf '%s' "${base%.*}" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)"
+  cp "$f" "$OUT/assets/music/$(printf '%03d' "$n")-$safe.$ext"
+done < <( { find music -maxdepth 1 -type f -print0 | sort -z; find music/bundled -maxdepth 1 -type f -print0 | sort -z; } 2>/dev/null \
+          | grep -z -i -E '\.(mp3|m4a|aac|ogg|oga|opus|flac|wav)$' )
+if [ "$n" -gt 0 ]; then
+  ( cd "$OUT" && find assets/music -type f | sort | xargs "$BT/aapt" add -0 "" unaligned.apk > /dev/null )
+fi
+echo "      $n music files"
 if "$BT/aapt" list "$OUT/unaligned.apk" | grep -q '\\'; then
   echo "Error: an APK entry name contains a backslash:" >&2
   "$BT/aapt" list "$OUT/unaligned.apk" | grep '\\' >&2

@@ -8,7 +8,7 @@
   const STORE = 'afterglow.settings.v1';
 
   const SOURCES = isNative
-    ? [{ id: 'playback', label: 'Media playback' }, { id: 'mic', label: 'Microphone' }]
+    ? [{ id: 'music', label: 'Built-in music' }, { id: 'playback', label: 'Media playback' }, { id: 'mic', label: 'Microphone' }]
     : [{ id: 'demo', label: 'Demo signal' }, { id: 'mic', label: 'Microphone' }];
   const SENS = [{ v: 0.7, label: 'Low' }, { v: 1, label: 'Normal' }, { v: 1.4, label: 'High' }];
   const BRIGHT = [{ v: 0.4, label: '40%' }, { v: 0.6, label: '60%' }, { v: 0.8, label: '80%' }, { v: 1, label: '100%' }];
@@ -19,6 +19,8 @@
   const defaults = { scene: 0, palette: 0, source: 0, sens: 1, bright: 3, auto: 0, display: 0, depth: 0, helpSeen: false };
   let settings = Object.assign({}, defaults);
   try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* first run */ }
+  // Version 2 added built-in music as the first audio source; start there once.
+  if (settings.srcV !== 2) { settings.source = 0; settings.srcV = 2; }
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
   const wrap = (i, n) => ((i % n) + n) % n;
   settings.scene = wrap(settings.scene, AV.SCENES.length);
@@ -30,7 +32,8 @@
   let source = null;
   function selectSource() {
     const id = SOURCES[settings.source].id;
-    analyzer.setMode(id === 'mic' ? 'mic' : 'full');
+    analyzer.setMode(id === 'mic' ? 'mic' : id === 'music' ? 'music' : 'full');
+    lastTrack = -1;
     if (isNative) {
       if (!source) source = new AV.NativeSource(bridge);
       bridge.setSource(id);
@@ -40,7 +43,12 @@
     }
     status = null;
   }
-  let status = null, statusAge = 99;
+  let status = null, statusAge = 99, lastTrack = -1;
+  const isMusic = () => SOURCES[settings.source].id === 'music';
+  function musicCall(name, arg) {
+    try { bridge[name](arg); } catch (e) { return; }
+    statusAge = 0.85; // read the new state soon
+  }
 
   // ---- canvases ----
   const canvas = document.getElementById('screen');
@@ -82,8 +90,8 @@
   }
 
   // ---- on-screen text ----
-  let toastText = '', toastTime = 0, helpTime = 0;
-  function toast(text) { toastText = text; toastTime = 2; }
+  let toastText = '', toastTime = 0, toastSize = 1, helpTime = 0;
+  function toast(text, size, secs) { toastText = text; toastSize = size || 1; toastTime = secs || 2; }
 
   const menu = {
     open: false,
@@ -92,6 +100,12 @@
       { label: 'Visual', get: () => AV.SCENES[settings.scene].name, change: (d) => goScene(d) },
       { label: 'Colors', get: () => AV.PALETTES[settings.palette].name, change: (d) => { settings.palette = wrap(settings.palette + d, AV.PALETTES.length); } },
       { label: 'Audio', get: () => SOURCES[settings.source].label, change: (d) => { settings.source = wrap(settings.source + d, SOURCES.length); selectSource(); } },
+      { label: 'Track', show: isMusic,
+        get: () => (status && status.trackCount ? (status.trackIndex + 1) + ' of ' + status.trackCount : ''),
+        change: (d) => musicCall('musicSkip', d) },
+      { label: 'Music', show: isMusic,
+        get: () => (status && status.paused ? 'Paused' : 'Playing'),
+        change: () => musicCall('musicTogglePause') },
       { label: 'Sensitivity', get: () => SENS[settings.sens].label, change: (d) => { settings.sens = wrap(settings.sens + d, SENS.length); } },
       { label: 'Brightness', get: () => BRIGHT[settings.bright].label, change: (d) => { settings.bright = wrap(settings.bright + d, BRIGHT.length); } },
       { label: 'Change visual', get: () => AUTO[settings.auto].label, change: (d) => { settings.auto = wrap(settings.auto + d, AUTO.length); autoTimer = 0; } },
@@ -100,6 +114,7 @@
       { label: 'Close', get: () => '', change: () => setMenu(false) },
     ],
   };
+  const shown = () => menu.items.filter((it) => !it.show || it.show());
   function setMenu(open) {
     menu.open = open;
     if (open) menu.sel = 0;
@@ -110,9 +125,11 @@
   function input(name) {
     helpTime = Math.min(helpTime, 0.4);
     if (menu.open) {
-      if (name === 'next') menu.sel = wrap(menu.sel + 1, menu.items.length);
-      else if (name === 'prev') menu.sel = wrap(menu.sel - 1, menu.items.length);
-      else if (name === 'tap') menu.items[menu.sel].change(1);
+      const items = shown();
+      menu.sel = Math.min(menu.sel, items.length - 1);
+      if (name === 'next') menu.sel = wrap(menu.sel + 1, items.length);
+      else if (name === 'prev') menu.sel = wrap(menu.sel - 1, items.length);
+      else if (name === 'tap') items[menu.sel].change(1);
       else if (name === 'long' || name === 'back') setMenu(false);
       save();
       return;
@@ -149,7 +166,8 @@
 
   function drawMenu(x0) {
     const fs = EH * 0.04, row = fs * 1.7;
-    const bw = Math.min(EW * 0.7, fs * 17), bh = row * (menu.items.length + 1.6);
+    const items = shown();
+    const bw = Math.min(EW * 0.7, fs * 17), bh = row * (items.length + 1.6);
     const bx = x0 + (EW - bw) / 2, by = (EH - bh) / 2;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(bx, by, bw, bh);
@@ -157,7 +175,7 @@
     ctx.lineWidth = Math.max(1, EH / 480);
     ctx.strokeRect(bx, by, bw, bh);
     text('Settings', bx + bw / 2, by + row * 0.75, fs * 1.05, 0.95, 'center', 600);
-    menu.items.forEach((it, i) => {
+    items.forEach((it, i) => {
       const y = by + row * (i + 1.75), on = i === menu.sel;
       if (on) {
         ctx.fillStyle = 'rgba(255,255,255,0.14)';
@@ -172,7 +190,9 @@
   function hintLines() {
     if (status && status.state === 'error') return [status.message || 'Audio is not available.', 'Long press to open settings.'];
     if (status && status.state === 'no_permission') return [status.message || 'Microphone access is needed to read audio.', 'Allow it, then reopen the app.'];
+    if (isMusic() && status && status.paused) return ['Music paused.', 'Long press to open settings.'];
     if (analyzer.silentTime > 5) {
+      if (isMusic()) return ['No sound from the music player.', 'Pause any music your phone is streaming to the glasses.'];
       return SOURCES[settings.source].id === 'mic'
         ? ['No sound from the microphone.', 'Long press to open settings.']
         : ['No sound detected. Play some music,', 'or switch Audio to Microphone in settings.'];
@@ -197,7 +217,7 @@
     }
     if (toastTime > 0) {
       const a = Math.min(1, toastTime / 0.5) * 0.9;
-      eyes((x0) => text(toastText, x0 + EW / 2, EH * 0.88, fs, a, 'center', 600));
+      eyes((x0) => text(toastText, x0 + EW / 2, EH * 0.84, fs * toastSize, a, 'center', 600));
       toastTime -= dt;
     }
     const lines = hintLines();
@@ -220,7 +240,14 @@
     source.read();
     analyzer.update(source, dt, SENS[settings.sens].v);
     statusAge += dt;
-    if (statusAge > 1) { statusAge = 0; status = source.status(); }
+    if (statusAge > 1) {
+      statusAge = 0;
+      status = source.status();
+      if (status && status.source === 'music' && status.trackCount && status.trackIndex !== lastTrack) {
+        lastTrack = status.trackIndex;
+        if (status.track) toast(status.track, 0.62, 4);
+      }
+    }
 
     const autoSecs = AUTO[settings.auto].v;
     if (autoSecs && !menu.open) {

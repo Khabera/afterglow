@@ -164,7 +164,7 @@
     }
 
     // Which bands count as bass and carry the beat. 'full' suits a direct capture of the
-    // music. 'mic' suits a microphone near small speakers (such as glasses), which give
+    // music, and 'music' the app's own player (a wider dB range in each frame). 'mic' suits a microphone near small speakers (such as glasses), which give
     // almost nothing below about 150 Hz: bass and beats are then read from 150-450 Hz.
     setMode(mode) {
       this.mode = mode;
@@ -234,7 +234,7 @@
     }
 
     features(f, fdt, silent) {
-      const D = this.mode === 'mic' ? 100 : 60;
+      const D = this.mode === 'mic' ? 100 : this.mode === 'music' ? 80 : 60;
       if (this.powD !== D) {
         this.powD = D; this.pow = new Float32Array(256);
         for (let i = 0; i < 256; i++) this.pow[i] = Math.pow(10, ((i / 255) * D) / 10);

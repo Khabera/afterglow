@@ -73,7 +73,9 @@ public class MainActivity extends Activity {
         resumed = true;
         web.onResume();
         hideSystemUi();
-        if (desiredSource != null && hasAudioPermission()) engine.start(desiredSource);
+        if (desiredSource != null && (needsNoPermission(desiredSource) || hasAudioPermission())) {
+            engine.start(desiredSource);
+        }
     }
 
     @Override
@@ -110,6 +112,11 @@ public class MainActivity extends Activity {
 
     // ---- audio source and permission ----
 
+    /** The built-in player reads its own samples and needs no microphone access. */
+    private static boolean needsNoPermission(String src) {
+        return "music".equals(src);
+    }
+
     private boolean hasAudioPermission() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
@@ -117,7 +124,7 @@ public class MainActivity extends Activity {
     private void selectSource(String src) {
         desiredSource = src;
         if (!resumed) return;
-        if (hasAudioPermission()) {
+        if (needsNoPermission(src) || hasAudioPermission()) {
             engine.start(src);
         } else {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
@@ -146,6 +153,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setMenuOpen(boolean open) { menuOpen = open; }
+
+        @JavascriptInterface
+        public void musicSkip(int d) { engine.musicSkip(d); }
+
+        @JavascriptInterface
+        public void musicTogglePause() { engine.musicTogglePause(); }
     }
 
     // ---- input ----
