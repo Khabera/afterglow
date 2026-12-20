@@ -8,6 +8,7 @@ Afterglow is an Android app for the RayNeo X3 Pro glasses that draws audio-react
 |---|---|
 | Spectrum | Mirrored frequency bars with falling peak markers |
 | Warp | A flight through a starfield laid out like a spectrum, with one effect per part of the music (see below) |
+| Morph | A glowing wireframe that melts from one shape into the next: sphere, torus, star, knot, vase, rounded cube and teardrop (see below) |
 | Fireflies | Drifting points that brighten with their frequency band and scatter on beats |
 
 There are seven color palettes: Neon, Sunset, Ocean, Lime, Ember, Rainbow and Ice.
@@ -36,6 +37,21 @@ Every visual draws from the same analysis of the spectrum:
 
 Each star belongs to a frequency band by its angle (lows at the bottom, highs at the top), so an active instrument also brightens its own sector.
 
+### Morph
+
+Each ring of the shape belongs to a frequency band, low at the bottom, and swells with it. Each ring is compared with its own recent peak, so a range that is quiet in a piece (such as the top of a piano) still moves.
+
+| Part of the music | Effect |
+|---|---|
+| Loudness | Size, brightness and spin speed |
+| Beat | A ripple running down the shape, stronger on the first beat of the bar |
+| Kick | A quick swell |
+| Snare | A twist |
+| Hi-hat | Sparks on the surface |
+| Melody | Waves around the rings, more of them for a higher pitch |
+| Section change | Melts into the next shape and moves the colors on (also every 28 seconds without one) |
+| Drop | A fast melt with a burst outward |
+
 ## Controls
 
 On the temple touchpad:
@@ -55,7 +71,7 @@ If the touchpad sends key events instead of touches, the app also accepts D-pad 
 
 | Setting | Options |
 |---|---|
-| Visual | Spectrum, Warp or Fireflies |
+| Visual | Spectrum, Warp, Morph or Fireflies |
 | Colors | Any of the seven palettes |
 | Audio | Built-in music (the app's own player), Media playback (music playing on the glasses) or Microphone (music in the room) |
 | Track | With built-in music: which track is playing. Tap for the next one |
@@ -153,7 +169,7 @@ What has been checked:
 
 - The glasses mask the edges of the display: about 64 px on each side of each eye and 48 px at the bottom are not shown, although the app draws there.
 - The analysis, checked offline against two recordings of music from the glasses' microphone (30 and 60 seconds): the beat locks to the song's tempo (91 BPM, 91 beats a minute), the loudness drops from about 1 to 0.3 through a quiet breakdown, and section changes fall on the breakdown and on the drop after it. With the demo signal it finds the demo's 118 BPM.
-- Warp runs at about 59 frames per second on the glasses with 340 stars. Round line ends cost about 10 frames per second there, so Warp uses square ones.
+- Warp runs at about 59 frames per second on the glasses with 340 stars, and Morph at 56 to 60 with a 36×18 grid. Morph draws each ring as one line and puts its widest glow only on the rings whose band is active; drawing every segment separately with glow on all of them ran at about 35. Round line ends cost about 10 frames per second there, so Warp uses square ones.
 - Built-in music on the glasses: tracks play, skip and pause, titles are read from the tags, Warp runs at about 60 frames per second, and Spectrum shows the left hand and the melody as separate peaks. A piano has little above about 4 kHz, so the top of the spectrum stays low with the nocturnes.
 
 What has not been checked:
